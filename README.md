@@ -1,10 +1,9 @@
 # TAREA-5-FUNDAMENTOS-DE-PROCESAMIENTO-DE-IMAGENES
-
 Implementación en Python para detectar vértices asociados a artefactos de streaking sobre un volumen QSM 3D mediante suavizado, gradiente, convolución por FFT y búsqueda de máximos locales con supresión espacial.
 
 ## Estructura
 1. **Preprocesamiento del volumen 3D (`importar`, `normalizar`, `suavizado`, `gradientes`)**
-   - Carga el volumen 3D (`160 x 160 x 160`) desde `tarea5[1].mat` (KEY `"example"`) en `float64` con tamaño de vóxel `(1, 1, 1)`.
+   - Carga el volumen 3D (`160 x 160 x 160`) desde `tarea5[1].mat` (clave `"example"`) en `float64` con tamaño de vóxel `(1, 1, 1)`.
    - Normaliza al rango `[0, 1]` recortando por percentiles (`p_bajo=1.0`, `p_alto=99.0`), aplica suavizado gaussiano 3D (`sigma=1.0`) vía `fftconvolve` y calcula la magnitud del gradiente con filtros de Sobel 3D umbralizada sobre el percentil `70.0`.
 2. **Construcción del kernel cónico y transformada de Hough 3D (`cono`, `hough_3d`)**
    - Discretiza el doble cono alineado con el eje `z` en una grilla centrada (`radio=20`, `mitad=20`) con pesos gaussianos (`borde=1.0`) normalizados para sumar `1`.
@@ -20,7 +19,7 @@ Dependencias principales:
 
 ## Uso
 * Tener el archivo `tarea5[1].mat` (con la clave `"example"`) en el directorio de trabajo.
-* Ejecutar el notebook en orden desde el preprocesamiento y la transformada de Hough 3D hasta las celdas de visualización.
+* Ejecutar los scripts en orden (`funciones.py`, `pipeline.py` y `visualizacion.py`, o desde el notebook / `Código final` si se corre ahí).
 * Si se quieren probar otros ajustes, se pueden modificar parámetros como `sigma`, `percentil` (en `gradientes`), `mitad`, `radio` y `borde` (en `cono`), o `n_vertices` y `radio` (en `vertices`).
 
 ## Descripción de salidas
