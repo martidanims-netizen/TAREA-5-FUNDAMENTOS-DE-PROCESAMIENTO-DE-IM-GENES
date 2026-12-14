@@ -1,0 +1,403 @@
+{
+  "nbformat": 4,
+  "nbformat_minor": 0,
+  "metadata": {
+    "colab": {
+      "provenance": [],
+      "authorship_tag": "ABX9TyOG6CuMLtbSnQyMjO6wB7Qa"
+    },
+    "kernelspec": {
+      "name": "python3",
+      "display_name": "Python 3"
+    },
+    "language_info": {
+      "name": "python"
+    }
+  },
+  "cells": [
+    {
+      "cell_type": "markdown",
+      "source": [
+        "# **Tarea 5**"
+      ],
+      "metadata": {
+        "id": "fn9NEq7Ig37u"
+      }
+    },
+    {
+      "cell_type": "markdown",
+      "source": [
+        "# Etapa 1: Preprocesamiento\n",
+        "\n",
+        "\n",
+        "En esta etapa se importa el archivo de QSM y debido a que el ruido se amplifica al usar un método de detección de bordes, se aplica un pasabajos a la imagen, con la idea de suavizarla"
+      ],
+      "metadata": {
+        "id": "2Lzs4Y9whIU0"
+      }
+    },
+    {
+      "cell_type": "code",
+      "source": [
+        "#Librerias\n",
+        "import scipy.io as io\n",
+        "from scipy import ndimage, signal\n",
+        "import numpy as np\n",
+        "import matplotlib.pyplot as plt"
+      ],
+      "metadata": {
+        "id": "xi8oYzH1kXGh"
+      },
+      "execution_count": null,
+      "outputs": []
+    },
+    {
+      "cell_type": "code",
+      "source": [
+        "def importar(path, key=\"example\"):\n",
+        "    #Carga un volumen 3D desde un archivo .mat y devuelve volumen, y el tamaño del voxel\n",
+        "    data = io.loadmat(str(path), squeeze_me=True)\n",
+        "    if key not in data:\n",
+        "        raise KeyError(f\"Clave '{key}' no encontrada en {path}\")\n",
+        "    vol = np.asarray(data[key], dtype=np.float64)\n",
+        "    tamaño_voxel=(1,1,1)\n",
+        "    return vol, tamaño_voxel"
+      ],
+      "metadata": {
+        "id": "BAPmRpf6mfeF"
+      },
+      "execution_count": null,
+      "outputs": []
+    },
+    {
+      "cell_type": "code",
+      "source": [
+        "#Normalizar matriz\n",
+        "\n",
+        "def normalizar(vol, p_bajo=1.0, p_alto=99.0):\n",
+        "  vol_a=np.asarray(vol,dtype=np.float64)\n",
+        "  bajo,alto=np.percentile(vol_a, [p_bajo,p_alto])\n",
+        "  if alto>bajo:\n",
+        "    return np.clip((vol_a-bajo)/(alto-bajo),0.0,1.0) #recorto extremos porque hay valores muy altos que aplastan el contraste\n",
+        "  return np.zeros_like(vol_a,dtype=np.float64)# si alto == bajo devuelvo ceros para que no se caiga con división por cero"
+      ],
+      "metadata": {
+        "id": "jbWIAG3-o7X1"
+      },
+      "execution_count": null,
+      "outputs": []
+    },
+    {
+      "cell_type": "code",
+      "source": [
+        "#Suavizado gaussiano 3D\n",
+        "def suavizado(norm, sigma=1.0, radio=None):\n",
+        "  arr = np.asarray(norm, dtype=np.float64)\n",
+        "  if sigma <= 0:\n",
+        "      return arr.copy()\n",
+        "  if radio is None:\n",
+        "      radio = max(1, int(np.ceil(3.0 * sigma)))\n",
+        "  eje = np.arange(-radio, radio + 1, dtype=np.float64)\n",
+        "  x, y, z = np.meshgrid(eje, eje, eje, indexing=\"ij\")\n",
+        "  kernel_gaussiano = np.exp(-0.5 * (x**2 + y**2 + z**2) / (sigma**2))\n",
+        "  suma = np.sum(kernel_gaussiano)\n",
+        "  if suma > 0:\n",
+        "      kernel_gauss = kernel_gaussiano / suma\n",
+        "  return signal.fftconvolve(arr, kernel_gauss, mode=\"same\")"
+      ],
+      "metadata": {
+        "id": "EN3zG2amqx-y"
+      },
+      "execution_count": null,
+      "outputs": []
+    },
+    {
+      "cell_type": "code",
+      "source": [
+        "def gradientes(suavizada,percentil):\n",
+        "  gx=ndimage.sobel(suavizada,axis=0,mode=\"nearest\")\n",
+        "  gy=ndimage.sobel(suavizada,axis=1,mode=\"nearest\")\n",
+        "  gz=ndimage.sobel(suavizada,axis=2,mode=\"nearest\")\n",
+        "  magnitud=np.sqrt(gx**2+gy**2+gz**2)\n",
+        "\n",
+        "  umbral=np.percentile(magnitud,percentil) # me quedo solo con lo que pasa del percentil, el resto lo dejo en 0\n",
+        "  pesos = np.where(magnitud > umbral, magnitud - umbral, 0.0)\n",
+        "  return pesos"
+      ],
+      "metadata": {
+        "id": "B97oHR8XrEKj"
+      },
+      "execution_count": null,
+      "outputs": []
+    },
+    {
+      "cell_type": "code",
+      "source": [
+        "#kernel para el doble cono\n",
+        "def cono(mitad=20, radio=20, borde=1.0):\n",
+        "  eje_x = np.arange(-radio, radio + 1, dtype=np.float64)\n",
+        "  eje_y = np.arange(-radio, radio + 1, dtype=np.float64)\n",
+        "  eje_z = np.arange(-mitad, mitad + 1, dtype=np.float64)\n",
+        "\n",
+        "  dx, dy, dz = np.meshgrid(eje_x, eje_y, eje_z, indexing=\"ij\")\n",
+        "\n",
+        "  radio_xy = np.sqrt(dx**2 + dy**2)\n",
+        "  radio_cono = np.sqrt(0.5) * np.abs(dz)\n",
+        "  distancia = np.abs(radio_xy - radio_cono)\n",
+        "  kernel = np.exp(-0.5 * (distancia / borde) ** 2)\n",
+        "\n",
+        "  suma = np.sum(kernel)\n",
+        "  if suma > 0:\n",
+        "      kernel = kernel / suma\n",
+        "  return kernel"
+      ],
+      "metadata": {
+        "id": "w30IS_FDsFKZ"
+      },
+      "execution_count": null,
+      "outputs": []
+    },
+    {
+      "cell_type": "markdown",
+      "source": [
+        "# Hough 3D"
+      ],
+      "metadata": {
+        "id": "W79Oaxo8T0_0"
+      }
+    },
+    {
+      "cell_type": "code",
+      "source": [
+        "def hough_3d(pesos,kernel):\n",
+        "  acumulador = signal.fftconvolve(pesos, kernel, mode=\"same\")\n",
+        "  return np.maximum(acumulador, 0.0) # corto en 0 porque los negativos no me sirven como votos"
+      ],
+      "metadata": {
+        "id": "lgrcih5xuvAc"
+      },
+      "execution_count": null,
+      "outputs": []
+    },
+    {
+      "cell_type": "code",
+      "source": [
+        "def vertices(acumulador, n_vertices, radio, base):\n",
+        "    rx, ry, rz = radio\n",
+        "    vecindario = np.ones((2 * rx + 1, 2 * ry + 1, 2 * rz + 1), dtype=bool)\n",
+        "\n",
+        "    max_locales = (acumulador == ndimage.maximum_filter(acumulador, footprint=vecindario, mode=\"nearest\")) & (acumulador > 0)\n",
+        "    coords = np.argwhere(max_locales)\n",
+        "    puntajes = acumulador[max_locales]\n",
+        "    # ordeno de mayor a menor puntaje\n",
+        "    orden = np.argsort(puntajes)[::-1]\n",
+        "    coords = coords[orden]\n",
+        "    puntajes = puntajes[orden]\n",
+        "\n",
+        "    seleccionados = []\n",
+        "    for pos, puntaje in zip(coords, puntajes):\n",
+        "        x, y, z = int(pos[0]), int(pos[1]), int(pos[2])\n",
+        "        muy_cerca = False # reviso que no quede muy pegado a alguno que ya elegí\n",
+        "        for prev in seleccionados:\n",
+        "            if (abs((x + base) - prev[\"x0\"]) <= rx and abs((y + base) - prev[\"y0\"]) <= ry and abs((z + base) - prev[\"z0\"]) <= rz):\n",
+        "                muy_cerca = True\n",
+        "                break\n",
+        "        if not muy_cerca:\n",
+        "            seleccionados.append({\"ranking\": len(seleccionados) + 1,\"x0\": x + base,\"y0\": y + base,\"z0\": z + base,\"puntaje\": float(puntaje)})\n",
+        "            if len(seleccionados) == n_vertices:\n",
+        "                break\n",
+        "    return seleccionados"
+      ],
+      "metadata": {
+        "id": "CLOgIfa_vgqI"
+      },
+      "execution_count": null,
+      "outputs": []
+    },
+    {
+      "cell_type": "markdown",
+      "source": [
+        "# Resultados\n",
+        "\n"
+      ],
+      "metadata": {
+        "id": "FRjGjpBzhLRp"
+      }
+    },
+    {
+      "cell_type": "code",
+      "execution_count": null,
+      "metadata": {
+        "id": "9zUyL-Hog1Je"
+      },
+      "outputs": [],
+      "source": [
+        "# 1. Ejecutar pipeline\n",
+        "vol, tam_voxel = importar(\"tarea5[1].mat\", key=\"example\")\n",
+        "vol_norm = normalizar(vol, p_bajo=1.0, p_alto=99.0)\n",
+        "vol_suave = suavizado(vol_norm, sigma=1.0)\n",
+        "pesos = gradientes(vol_suave, percentil=70.0)\n",
+        "kernel_cono = cono(mitad=20, radio=20, borde=1.0)\n",
+        "acum = hough_3d(pesos, kernel_cono)\n",
+        "top_5 = vertices(acum, n_vertices=5, radio=(8, 8, 8), base=0)\n",
+        "\n",
+        "#Mostrar tabla de resultados\n",
+        "print(f\"Dimensiones del volumen: {vol.shape} | Tamaño de vóxel: {tam_voxel}\")\n",
+        "print(\"Top 5 vértices detectados (índice base=0):\")\n",
+        "for v in top_5:\n",
+        "    print(f\"  #{v['ranking']}: (x0={v['x0']}, y0={v['y0']}, z0={v['z0']}) -> puntaje = {v['puntaje']:.6g}\")\n",
+        "\n",
+        "#Visualización rápida sobre el mejor vértice\n",
+        "v1 = top_5[0]\n",
+        "cx, cy, cz = v1[\"x0\"], v1[\"y0\"], v1[\"z0\"]\n",
+        "paso = 35\n",
+        "\n",
+        "corte_xz = vol[:, cy, :].T\n",
+        "pesos_xz = pesos[:, cy, :].T\n",
+        "x_min, x_max = max(0, cx - paso), min(corte_xz.shape[1], cx + paso + 1)\n",
+        "z_min, z_max = max(0, cz - paso), min(corte_xz.shape[0], cz + paso + 1)\n",
+        "rec_vol = corte_xz[z_min:z_max, x_min:x_max]\n",
+        "rec_pesos = pesos_xz[z_min:z_max, x_min:x_max]\n",
+        "vmin, vmax = np.percentile(rec_vol, [3, 97])\n",
+        "fig, axes = plt.subplots(1, 2, figsize=(10.5, 4.2))\n",
+        "\n",
+        "axes[0].imshow(rec_vol,origin=\"lower\",cmap=\"gray\",vmin=vmin,vmax=vmax,extent=[x_min, x_max, z_min, z_max],)\n",
+        "axes[0].plot(cx, cz, \"ro\", markersize=5)\n",
+        "axes[0].set_title(f\"Volumen XZ (y={cy}) [p3–p97]\")\n",
+        "axes[0].set_xlabel(\"x\")\n",
+        "axes[0].set_ylabel(\"z\")\n",
+        "\n",
+        "axes[1].imshow(rec_pesos,origin=\"lower\",cmap=\"inferno\",vmin=0,vmax=np.percentile(rec_pesos, 99),extent=[x_min, x_max, z_min, z_max])\n",
+        "axes[1].plot(cx, cz, \"co\", markersize=5)\n",
+        "axes[1].set_title(f\"Pesos de gradiente XZ (y={cy})\")\n",
+        "axes[1].set_xlabel(\"x\")\n",
+        "axes[1].set_ylabel(\"z\")\n",
+        "\n",
+        "plt.tight_layout()\n",
+        "plt.show()"
+      ]
+    },
+    {
+      "cell_type": "code",
+      "source": [
+        "vmin, vmax = np.percentile(vol, [1, 99])  #escala fija para todo el volumen\n",
+        "\n",
+        "cz = top_5[0][\"z0\"]\n",
+        "cy = top_5[0][\"y0\"]\n",
+        "\n",
+        "fig, axes = plt.subplots(1, 2, figsize=(11, 4.8))\n",
+        "\n",
+        "#Corte axial real XY en z = cz\n",
+        "axes[0].imshow(vol[:, :, cz].T, origin=\"lower\", cmap=\"gray\", vmin=vmin, vmax=vmax)\n",
+        "for v in top_5:\n",
+        "    axes[0].plot(v[\"x0\"], v[\"y0\"], \"ro\", markersize=5)\n",
+        "    axes[0].text(v[\"x0\"] + 2, v[\"y0\"] + 2, f\"#{v['ranking']}\", color=\"yellow\", fontsize=9, fontweight=\"bold\")\n",
+        "axes[0].set_title(f\"Corte XY (z={cz})\")\n",
+        "axes[0].set_xlabel(\"x\")\n",
+        "axes[0].set_ylabel(\"y\")\n",
+        "\n",
+        "#Corte coronal real XZ en y = cy\n",
+        "axes[1].imshow(vol[:, cy, :].T, origin=\"lower\", cmap=\"gray\", vmin=vmin, vmax=vmax)\n",
+        "for v in top_5:\n",
+        "    axes[1].plot(v[\"x0\"], v[\"z0\"], \"ro\", markersize=5)\n",
+        "    axes[1].text(v[\"x0\"] + 2, v[\"z0\"] + 2, f\"#{v['ranking']}\", color=\"yellow\", fontsize=9, fontweight=\"bold\")\n",
+        "axes[1].set_title(f\"Corte XZ (y={cy})\")\n",
+        "axes[1].set_xlabel(\"x\")\n",
+        "axes[1].set_ylabel(\"z\")\n",
+        "\n",
+        "plt.tight_layout()\n",
+        "plt.show()"
+      ],
+      "metadata": {
+        "id": "pBr-5ToN6ioN"
+      },
+      "execution_count": null,
+      "outputs": []
+    },
+    {
+      "cell_type": "code",
+      "source": [
+        "vmin, vmax = np.percentile(vol, [1, 99])\n",
+        "\n",
+        "fig, axes = plt.subplots(1, len(top_5), figsize=(4.2 * len(top_5), 3.8))\n",
+        "for ax, v in zip(axes, top_5):\n",
+        "    x0, y0, z0, puntaje = v[\"x0\"], v[\"y0\"], v[\"z0\"], v[\"puntaje\"]\n",
+        "    ax.imshow(vol[:, y0, :].T, origin=\"lower\", cmap=\"gray\", vmin=vmin, vmax=vmax)\n",
+        "    ax.plot(x0, z0, \"ro\", markersize=4)\n",
+        "    ax.set_title(f\"#{v['ranking']}: ({x0}, {y0}, {z0})\\npuntaje={puntaje:.3f}\")\n",
+        "    ax.set_xlabel(\"x\")\n",
+        "    ax.set_ylabel(\"z\")\n",
+        "\n",
+        "plt.tight_layout()\n",
+        "plt.show()"
+      ],
+      "metadata": {
+        "id": "0-h22I8n76jj"
+      },
+      "execution_count": null,
+      "outputs": []
+    },
+    {
+      "cell_type": "code",
+      "source": [
+        "vmin, vmax = np.percentile(vol, [1, 99])\n",
+        "\n",
+        "fig, axes = plt.subplots(2, 3, figsize=(13, 8))\n",
+        "\n",
+        "#Fila 1: Corte axial XY en z=73 con #4 y #5 marcados\n",
+        "ax_xy = axes[0, 0]\n",
+        "ax_xy.imshow(vol[:, :, 73].T, origin=\"lower\", cmap=\"gray\", vmin=vmin, vmax=vmax)\n",
+        "for idx, v in [(3, top_5[3]), (4, top_5[4])]:\n",
+        "    ax_xy.plot(v[\"x0\"], v[\"y0\"], \"ro\", markersize=5)\n",
+        "    ax_xy.text(v[\"x0\"] + 2, v[\"y0\"] + 2, f\"#{v['ranking']}\", color=\"yellow\", fontsize=9, fontweight=\"bold\")\n",
+        "ax_xy.set_title(\"Corte XY en z=73 (#4 y #5)\")\n",
+        "ax_xy.set_xlabel(\"x\")\n",
+        "ax_xy.set_ylabel(\"y\")\n",
+        "\n",
+        "for col, delta in enumerate([-4, 0, 4]):\n",
+        "    v4 = top_5[3]\n",
+        "    y_eval = np.clip(v4[\"y0\"] + delta, 0, vol.shape[1] - 1)\n",
+        "    ax = axes[0, col] if col > 0 else axes[0, 1]\n",
+        "    if col == 0:\n",
+        "        # En axes[0, 1] y axes[0, 2] ponemos barrido en y para #4\n",
+        "        ax = axes[0, 1]\n",
+        "        ax.imshow(vol[:, y_eval, :].T, origin=\"lower\", cmap=\"gray\", vmin=vmin, vmax=vmax)\n",
+        "        ax.plot(v4[\"x0\"], v4[\"z0\"], \"ro\", markersize=5)\n",
+        "        ax.set_title(f\"#4 XZ en y={y_eval} (dy={delta:+d})\")\n",
+        "        ax.set_xlabel(\"x\")\n",
+        "        ax.set_ylabel(\"z\")\n",
+        "\n",
+        "#Barrido en y para #4 (2 paneles) y #5 (3 paneles) en fila 2\n",
+        "for i, (ax, (v, delta)) in enumerate(zip(axes[1], [\n",
+        "    (top_5[3], -5),\n",
+        "    (top_5[3], +5),\n",
+        "    (top_5[4], -5),\n",
+        "])):\n",
+        "    y_eval = np.clip(v[\"y0\"] + delta, 0, vol.shape[1] - 1)\n",
+        "    ax.imshow(vol[:, y_eval, :].T, origin=\"lower\", cmap=\"gray\", vmin=vmin, vmax=vmax)\n",
+        "    ax.plot(v[\"x0\"], v[\"z0\"], \"ro\", markersize=5)\n",
+        "    ax.set_title(f\"#{v['ranking']} XZ en y={y_eval} (dy={delta:+d})\")\n",
+        "    ax.set_xlabel(\"x\")\n",
+        "    ax.set_ylabel(\"z\")\n",
+        "\n",
+        "# Panel extra para #5 en y0 y y0+5 (reemplazando axes[0, 2])\n",
+        "for ax, delta in zip([axes[0, 2]], [0]):\n",
+        "    v5 = top_5[4]\n",
+        "    y_eval = np.clip(v5[\"y0\"] + delta, 0, vol.shape[1] - 1)\n",
+        "    ax.imshow(vol[:, y_eval, :].T, origin=\"lower\", cmap=\"gray\", vmin=vmin, vmax=vmax)\n",
+        "    ax.plot(v5[\"x0\"], v5[\"z0\"], \"ro\", markersize=5)\n",
+        "    ax.set_title(f\"#5 XZ en y={y_eval} (y0)\")\n",
+        "    ax.set_xlabel(\"x\")\n",
+        "    ax.set_ylabel(\"z\")\n",
+        "\n",
+        "plt.tight_layout()\n",
+        "plt.show()"
+      ],
+      "metadata": {
+        "id": "aL9W7v85Mqle"
+      },
+      "execution_count": null,
+      "outputs": []
+    }
+  ]
+}
