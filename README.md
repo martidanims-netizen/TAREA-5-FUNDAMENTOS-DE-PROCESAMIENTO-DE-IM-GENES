@@ -1,6 +1,5 @@
 # TAREA-5-FUNDAMENTOS-DE-PROCESAMIENTO-DE-IMAGENES
 
-# TAREA-5
 Implementación en Python para detectar vértices asociados a artefactos de streaking sobre un volumen QSM 3D mediante suavizado, gradiente, convolución por FFT y búsqueda de máximos locales con supresión espacial.
 
 ## Estructura
